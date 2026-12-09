@@ -12,6 +12,8 @@
 // run on L1 + upstream) and LL2_TOKEN for a paid key (server-side only).
 
 export const LL2_BASE = 'https://ll.thespacedevs.com/2.3.0';
+// Dev mirror: no rate limit, smaller dataset. Fallback only.
+const LL2_DEV_BASE = 'https://lldev.thespacedevs.com/2.3.0';
 
 // How long to keep a copy for stale-on-error, not how long it's fresh.
 // A month-old schedule beats an error page during a long rate limit.
@@ -250,7 +252,16 @@ async function fetchAndStore(
   const headers: Record<string, string> = { accept: 'application/json' };
   if (runtime.env.LL2_TOKEN) headers.authorization = `Token ${runtime.env.LL2_TOKEN}`;
 
-  const raw = await fetchUpstream(upstreamUrl, headers);
+  let raw: string;
+  try {
+    raw = await fetchUpstream(upstreamUrl, headers);
+  } catch (err) {
+    // Stopgap: Cloudflare's shared egress IPs keep hitting LL2's per-IP limit.
+    // Without a paid token, fall back to the unthrottled dev mirror.
+    if (!(err instanceof UpstreamError && err.status === 429) || runtime.env.LL2_TOKEN) throw err;
+    console.error(`LL2 429; falling back to ${LL2_DEV_BASE}`);
+    raw = await fetchUpstream(upstreamUrl.replace(LL2_BASE, LL2_DEV_BASE), headers);
+  }
   const fetchedAt = Date.now();
 
   let body: string;
